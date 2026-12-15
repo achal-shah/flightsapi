@@ -32,6 +32,7 @@ jobs:
         with:
           name: function-package
           path: ./publish
+          include-hidden-files: true
 
   deploy:
     runs-on: ubuntu-latest
