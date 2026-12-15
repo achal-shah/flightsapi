@@ -1,0 +1,12 @@
+@host = http://localhost:7071
+
+### GET request with a query parameter
+GET {{host}}/api/Flights?name=Jane
+
+### POST request with a JSON body
+POST {{host}}/api/Flights
+Content-Type: application/json
+
+{
+  "name": "Jane"
+}
