@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
@@ -23,6 +24,11 @@ namespace flightsapi
         {
             _logger.LogInformation("C# HTTP trigger function processed a request.");
 
+            var userName = req.Headers.TryGetValues("X-MS-CLIENT-PRINCIPAL-NAME", out var values) 
+                ? values.FirstOrDefault() 
+                : null;
+
+
             // Query parameter
             string name = req.Query["name"];
 
@@ -39,7 +45,7 @@ namespace flightsapi
 
             string responseMessage = string.IsNullOrEmpty(name)
                 ? "This HTTP triggered function executed successfully. Pass a name in the query string or in the request body for a personalized response."
-                : $"Hello, {name}. This HTTP triggered function executed successfully.";
+                : $"Hello, {name} from {userName}. This HTTP triggered function executed successfully.";
 
             var response = req.CreateResponse();
             response.WriteString(responseMessage);
