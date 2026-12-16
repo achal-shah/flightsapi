@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.x
 
@@ -28,7 +28,7 @@ jobs:
         run: dotnet publish flightsapi.csproj --configuration Release --output ./publish
 
       - name: Upload deployment package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: function-package
           path: ./publish
@@ -43,13 +43,13 @@ jobs:
 
     steps:
       - name: Download deployment package
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: function-package
           path: ./publish
 
       - name: Log in to Azure
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
