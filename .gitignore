@@ -4,6 +4,9 @@
 # Azure Functions localsettings file
 local.settings.json
 
+# Azurite
+AzuriteConfig
+
 # User-specific files
 *.suo
 *.user
