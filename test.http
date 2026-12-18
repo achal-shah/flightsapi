@@ -3,10 +3,32 @@
 ### GET request with a query parameter
 GET {{host}}/api/Flights?name=Jane
 
-### POST request with a JSON body
+### POST request with a JSON array of flights
 POST {{host}}/api/Flights
 Content-Type: application/json
 
-{
-  "name": "Jane"
-}
+[
+  {
+    "ModeSCode": "a80875",
+    "Location": "999",
+    "FlightNumber": "N61677",
+    "FirstSeenTimestamp": "2026-12-18T20:54:22.700000+00:00",
+    "Positions": [
+      {
+        "Latitude": 47.893315,
+        "Longitude": -122.300791,
+        "Heading": 306.1,
+        "Altitude": 1475,
+        "Timestamp": "2026-12-18T20:54:22.700000+00:00"
+      },
+      {
+        "Latitude": 47.90062,
+        "Longitude": -122.317932,
+        "Heading": 300.7,
+        "Altitude": 1925,
+        "Timestamp": "2026-12-18T20:54:58.800000+00:00"
+      }
+    ],
+    "UploadedTime": "2026-12-18T20:59:46.150695+00:00"
+  }
+]
