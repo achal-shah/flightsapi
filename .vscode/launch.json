@@ -4,12 +4,23 @@
     // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
     "version": "0.2.0",
     "configurations": [
-    {
-      "name": "Attach to .NET Functions",
-      "type": "coreclr",
-      "request": "attach",
-      "processId": "${command:azureFunctions.pickProcess}",
-      "preLaunchTask": "func: host start"
-    }
-  ]
+      {
+          "name": "PowerShell: Debug create-table (Local)",
+          "type": "PowerShell",
+          "request": "launch",
+          "script": "${workspaceFolder}/create-table.ps1",
+          "args": [
+              "-Local",
+              "-TableName",
+              "Flights"
+          ],
+          "cwd": "${workspaceFolder}"
+      },
+      {
+        "name": "Attach to .NET Functions",
+        "type": "coreclr",
+        "request": "attach",
+        "processId": "${command:azureFunctions.pickProcess}"
+      }
+    ]
 }
