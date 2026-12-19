@@ -217,25 +217,6 @@ namespace flightsapi
         }
     }
 
-    public class FlightPayload
-    {
-        public string ModeSCode { get; set; }
-        public string Location { get; set; }
-        public string FlightNumber { get; set; }
-        public List<FlightPosition> Positions { get; set; }
-        public DateTimeOffset FirstSeenTimestamp { get; set; }
-        public DateTimeOffset UploadedTime { get; set; }
-    }
-
-    public class FlightPosition
-    {
-        public double Latitude { get; set; }
-        public double Longitude { get; set; }
-        public double Heading { get; set; }
-        public double Altitude { get; set; }
-        public DateTimeOffset Timestamp { get; set; }
-    }
-
     public class FlightEntity : ITableEntity
     {
         public string PartitionKey { get; set; }

@@ -32,3 +32,15 @@ Content-Type: application/json
     "UploadedTime": "2026-12-18T20:59:46.150695+00:00"
   }
 ]
+
+### POST request with a JSON array of flights
+POST {{host}}/api/Locations
+Content-Type: application/json
+
+[
+  {
+    "LocationId": "999",
+    "IanaTimeZone": "America/Los_Angeles",
+    "WindowsTimeZone": "Pacific Standard Time"
+  }
+]

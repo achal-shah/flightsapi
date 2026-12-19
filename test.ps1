@@ -1,3 +1,4 @@
+# This emulates a web browser (SPA) calling the Flights API Azure Function to getflight telemetry data.
 # --- CONFIGURATION ---
 $kvTenantId = "35497ce2-4b5c-46d5-8d83-8218ecdf3825"
 $vaultName = "planewatch-kv"
