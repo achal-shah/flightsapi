@@ -17,22 +17,19 @@ namespace flightsapi
 {
     public class Flights
     {
-        private const int MaxTableStringPropertyBytes = 64 * 1024;
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
-        private static readonly char[] InvalidTableKeyChars = ['/', '\\', '#', '?'];
 
         private readonly ILogger<Flights> _logger;
-        private readonly TableClient _tableClient;
-        private static readonly SemaphoreSlim TableInitLock = new(1, 1);
-        private static bool _tableInitialized;
 
-        public Flights(ILogger<Flights> logger, TableClient tableClient)
+        private readonly FlightsTableService _flightsTableService;
+
+        public Flights(ILogger<Flights> logger, FlightsTableService tableService)
         {
             _logger = logger;
-            _tableClient = tableClient;
+            _flightsTableService = tableService;
         }
 
         [Function("Flights")]
@@ -91,116 +88,16 @@ namespace flightsapi
                 return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, "Request body must be a non-empty JSON array of flights.");
             }
 
-            var entities = new List<FlightEntity>(flights.Count);
-            for (int i = 0; i < flights.Count; i++)
-            {
-                var flight = flights[i];
-                if (flight == null)
-                {
-                    return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, $"Flight at index {i} is null.");
-                }
-
-                string location = flight.Location?.Trim();
-                string flightNumber = flight.FlightNumber?.Trim();
-
-                if (string.IsNullOrEmpty(location))
-                {
-                    return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, $"Flight at index {i} is missing Location.");
-                }
-
-                if (string.IsNullOrEmpty(flightNumber))
-                {
-                    return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, $"Flight at index {i} is missing FlightNumber.");
-                }
-
-                if (HasInvalidTableKeyChars(location) || HasInvalidTableKeyChars(flightNumber))
-                {
-                    return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, $"Flight at index {i} contains invalid Table Storage key characters in Location or FlightNumber.");
-                }
-
-                if (flight.FirstSeenTimestamp == default)
-                {
-                    return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, $"Flight at index {i} is missing FirstSeenTimestamp.");
-                }
-
-                string positionsJson = JsonSerializer.Serialize(flight.Positions ?? []);
-                if (Encoding.Unicode.GetByteCount(positionsJson) > MaxTableStringPropertyBytes)
-                {
-                    return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, $"Flight '{flightNumber}' Positions JSON exceeds the 64 KB Azure Table Storage property limit.");
-                }
-
-                string partitionKey = $"{location}-{flight.FirstSeenTimestamp.UtcDateTime:yyyy-MM-dd}";
-                string rowKey = flightNumber;
-                var uploadedTime = flight.UploadedTime == default ? DateTimeOffset.UtcNow : flight.UploadedTime;
-
-                entities.Add(new FlightEntity
-                {
-                    PartitionKey = partitionKey,
-                    RowKey = rowKey,
-                    ModeSCode = flight.ModeSCode?.Trim() ?? string.Empty,
-                    Location = location,
-                    FlightNumber = flightNumber,
-                    Positions = positionsJson,
-                    FirstSeenTimestamp = flight.FirstSeenTimestamp.ToUniversalTime(),
-                    UploadedTime = uploadedTime.ToUniversalTime()
-                });
-            }
-
             try
             {
-                await EnsureTableExistsAsync();
+                var (count, saved) = await _flightsTableService.InsertFlightsAsync(flights);
 
-                var saved = new List<object>(entities.Count);
-                foreach (var entity in entities)
-                {
-                    await _tableClient.UpsertEntityAsync(entity, TableUpdateMode.Replace);
-                    saved.Add(new { partitionKey = entity.PartitionKey, rowKey = entity.RowKey });
-                }
-
-                _logger.LogInformation("Stored {Count} flight(s) in table '{TableName}'.", entities.Count, _tableClient.Name);
-
-                return await CreateJsonResponseAsync(req, HttpStatusCode.Created, new { count = entities.Count, flights = saved });
+                return await CreateJsonResponseAsync(req, HttpStatusCode.Created, new { count, saved });
             }
-            catch (RequestFailedException ex)
+            catch (InvalidDataException ide)
             {
-                _logger.LogError(ex, "Failed to write flight data to table '{TableName}'.", _tableClient.Name);
-                return await CreateErrorResponseAsync(req, HttpStatusCode.InternalServerError, "Failed to store flight data.");
+                return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, ide.Message);
             }
-        }
-
-        private async Task EnsureTableExistsAsync()
-        {
-            if (_tableInitialized)
-            {
-                return;
-            }
-
-            await TableInitLock.WaitAsync();
-            try
-            {
-                if (!_tableInitialized)
-                {
-                    await _tableClient.CreateIfNotExistsAsync();
-                    _tableInitialized = true;
-                }
-            }
-            finally
-            {
-                TableInitLock.Release();
-            }
-        }
-
-        private static bool HasInvalidTableKeyChars(string value)
-        {
-            foreach (char c in value)
-            {
-                if (char.IsControl(c) || Array.IndexOf(InvalidTableKeyChars, c) >= 0)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private static Task<HttpResponseData> CreateErrorResponseAsync(HttpRequestData req, HttpStatusCode statusCode, string message)
@@ -215,20 +112,5 @@ namespace flightsapi
             await response.WriteStringAsync(JsonSerializer.Serialize(payload));
             return response;
         }
-    }
-
-    public class FlightEntity : ITableEntity
-    {
-        public string PartitionKey { get; set; }
-        public string RowKey { get; set; }
-        public DateTimeOffset? Timestamp { get; set; }
-        public ETag ETag { get; set; }
-
-        public string ModeSCode { get; set; }
-        public string Location { get; set; }
-        public string FlightNumber { get; set; }
-        public string Positions { get; set; }
-        public DateTimeOffset FirstSeenTimestamp { get; set; }
-        public DateTimeOffset UploadedTime { get; set; }
     }
 }
