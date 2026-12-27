@@ -39,8 +39,35 @@ namespace flightsapi
 
         public async Task InsertLocationAsync(DeviceLocation location)
         {
-            var locationEntity = new LocationEntity(location.LocationId, location.IanaTimeZone, location.WindowsTimeZone);
+            var locationEntity = new LocationEntity
+            {
+                PartitionKey = "Location",
+                RowKey = location.LocationId,
+                IanaTimeZone = location.IanaTimeZone,
+                WindowsTimeZone = location.WindowsTimeZone,
+                Owner = location.Owner,
+                Latitude = location.Latitude,
+                Longitude = location.Longitude
+
+            };
             await _locationsTableClient.UpsertEntityAsync(locationEntity, TableUpdateMode.Replace);
+        }
+
+        public async Task<DeviceLocation> GetLocationAsync(string locationId)
+        {
+            var location = await _locationsTableClient.GetEntityIfExistsAsync<LocationEntity>("Location", locationId);
+            if (location.HasValue)
+            {
+                return new DeviceLocation
+                { 
+                    LocationId = location.Value.RowKey, 
+                    IanaTimeZone = location.Value.IanaTimeZone, 
+                    WindowsTimeZone = location.Value.WindowsTimeZone,
+                    Latitude = location.Value.Latitude,
+                    Longitude = location.Value.Longitude
+                };
+            }
+            else return null;
         }
 
         public async Task<(int count, List<object> flights)> InsertFlightsAsync(IList<FlightPayload> flights)
@@ -83,7 +110,8 @@ namespace flightsapi
                     throw new InvalidDataException($"Flight '{flightNumber}' Positions JSON exceeds the 64 KB Azure Table Storage property limit.");
                 }
 
-                string partitionKey = $"{location}-{flight.FirstSeenTimestamp.UtcDateTime:yyyy-MM-dd}";
+                // Timestamps are Utc
+                string partitionKey = $"{location}-{flight.FirstSeenTimestamp:yyyy-MM-dd-HH}";
                 string rowKey = flightNumber;
                 var uploadedTime = flight.UploadedTime == default ? DateTimeOffset.UtcNow : flight.UploadedTime;
 
@@ -108,6 +136,54 @@ namespace flightsapi
             }
 
             return (entities.Count, saved);
+        }
+
+        public async Task<IList<FlightPayload>> GetFlightsAsync(string locationId, int? locationHour, int daysAgo = 0)
+        {
+            if (daysAgo < 0)
+            {
+                throw new InvalidDataException($"Invalid value for daysAgo: {daysAgo}");
+            }
+
+            if (locationHour != null && (locationHour > 23 || locationHour < 0))
+            {
+                throw new InvalidDataException($"Invalid value for location hour: {locationHour}");
+            }
+            
+            DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+            DateTimeOffset locationTime = await ToLocationTime(locationId, DateTimeOffset.UtcNow);
+            // Set the location hour for which to get the entities
+            if (locationHour != null)
+            {
+                int hourOffset = (int)locationHour - locationTime.Hour;
+                locationTime = locationTime.AddHours(hourOffset);
+            }
+            locationTime = locationTime.AddDays(-daysAgo);
+            // Back to UTC
+            DateTimeOffset locationTimeUtc = locationTime.ToUniversalTime();
+            
+            string partitionKey = $"{locationId}-{locationTimeUtc:yyyy-MM-dd-HH}";
+            var pageable = _flightsTableClient.QueryAsync<FlightEntity>(filter: e => e.PartitionKey == partitionKey);
+
+            List<FlightPayload> flights = new List<FlightPayload>();
+
+            await foreach (var page in pageable.AsPages())
+            {
+                foreach(FlightEntity flight in page.Values)
+                {
+                    flights.Add(new FlightPayload
+                    {
+                        ModeSCode = flight.ModeSCode,
+                        Location = flight.Location,
+                        FlightNumber = flight.FlightNumber,
+                        FirstSeenTimestamp = flight.FirstSeenTimestamp,
+                        UploadedTime = flight.UploadedTime,
+                        Positions = JsonSerializer.Deserialize<List<FlightPosition>>(flight.Positions)
+                    });
+                }
+            }
+
+            return flights;
         }
 
         private async Task EnsureTablesExistsAsync()
@@ -145,7 +221,15 @@ namespace flightsapi
 
             return false;
         }
+
+        private async Task<DateTimeOffset> ToLocationTime(string locationId, DateTimeOffset utcTime)
+        {
+            DeviceLocation location = await GetLocationAsync(locationId);
+            TimeZoneInfo tz = TimeZoneInfo.FindSystemTimeZoneById(location.IanaTimeZone);
+            return TimeZoneInfo.ConvertTime(utcTime, tz);
+        }
     }
+
 
     public class LocationEntity : ITableEntity
     {
@@ -153,16 +237,11 @@ namespace flightsapi
         public string RowKey { get; set; }
         public string IanaTimeZone { get; set; }
         public string WindowsTimeZone { get; set; }
+        public string Owner { get; set; }
+        public double Latitude { get; set; }
+        public double Longitude { get; set; }
         public DateTimeOffset? Timestamp { get; set; }
         public ETag ETag { get; set; }
-
-        public LocationEntity(string locationId, string ianaTimeZone, string windowsTimeZone)
-        {
-            PartitionKey = "Location";
-            RowKey = locationId;
-            IanaTimeZone = ianaTimeZone;
-            WindowsTimeZone = windowsTimeZone;
-        }
     }
 
     public class FlightEntity : ITableEntity

@@ -46,6 +46,31 @@ namespace flightsapi
             return await HandleGetAsync(req);
         }
 
+        [Function("HttpFlightsTrigger")]
+          public async Task<HttpResponseData> RunGetFlights(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "flights/{id}/{daysAgo?}/{hour?}")]
+            HttpRequestData req, string id, int? daysAgo, int? hour)
+        {
+            _logger.LogInformation("C# HTTP trigger function processed a {Method} request.", req.Method);
+            if (string.IsNullOrEmpty(id))
+            {
+                return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, "Location id not provided.");
+            }
+
+            if (daysAgo == null)
+            {
+                daysAgo = 0;
+            }
+
+            IList<FlightPayload> flights = await _flightsTableService.GetFlightsAsync(locationId: id, locationHour: hour, daysAgo: (int)daysAgo);
+
+            var response = req.CreateResponse(HttpStatusCode.OK);
+            response.Headers.Add("Content-Type", "application/json");
+            response.WriteString(JsonSerializer.Serialize(flights));
+
+            return response;
+        }
+
         private async Task<HttpResponseData> HandleGetAsync(HttpRequestData req)
         {
             var userName = req.Headers.TryGetValues("X-MS-CLIENT-PRINCIPAL-NAME", out var values)
