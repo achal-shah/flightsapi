@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
@@ -19,6 +20,26 @@ namespace flightsapi
         {
             _logger = logger;
             _flightsTableService = flightsTableService;
+        }
+
+        [Function("HttpLocationTrigger")]
+          public async Task<HttpResponseData> RunGetLocation(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "locations/{id}")] 
+            HttpRequestData req, string id)
+        {
+            _logger.LogInformation("C# HTTP trigger function processed a {Method} request.", req.Method);
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, "Location id not provided.");
+            }
+
+            DeviceLocation location = await _flightsTableService.GetLocationAsync(id);
+
+            var response = req.CreateResponse(HttpStatusCode.OK);
+            response.Headers.Add("Content-Type", "application/json");
+            response.WriteString(JsonSerializer.Serialize(location));
+
+            return response;
         }
 
         [Function("Locations")]

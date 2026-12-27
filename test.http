@@ -1,7 +1,16 @@
 @host = http://localhost:7071
 
-### GET request with a query parameter
-GET {{host}}/api/Flights?name=Jane
+### GET request with a query parameter.
+### For current day and current hour at location.
+GET {{host}}/api/Flights/166244
+
+### GET request with a query parameter.
+### For current day and given hour.
+GET {{host}}/api/Flights/166244/0/12
+
+### GET request with a query parameter.
+### For given day ago and current hour.
+GET {{host}}/api/Flights/166244/0
 
 ### POST request with a JSON array of flights
 POST {{host}}/api/Flights
@@ -10,7 +19,7 @@ Content-Type: application/json
 [
   {
     "ModeSCode": "a80875",
-    "Location": "999",
+    "Location": "166244",
     "FlightNumber": "N61677",
     "FirstSeenTimestamp": "2026-12-18T20:54:22.700000+00:00",
     "Positions": [
@@ -33,14 +42,20 @@ Content-Type: application/json
   }
 ]
 
-### POST request with a JSON array of flights
+### POST request with a JSON array of locations
 POST {{host}}/api/Locations
 Content-Type: application/json
 
 [
   {
-    "LocationId": "999",
+    "LocationId": "166244",
     "IanaTimeZone": "America/Los_Angeles",
-    "WindowsTimeZone": "Pacific Standard Time"
+    "WindowsTimeZone": "Pacific Standard Time",
+    "Owner": "",
+    "Latitude": 47.62969,
+    "Longitude": -122.09414
   }
 ]
+
+### Get
+GET {{host}}/api/locations/166244

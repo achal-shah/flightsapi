@@ -27,5 +27,8 @@ namespace flightsapi
         public string LocationId { get; set; }
         public string IanaTimeZone { get; set; }
         public string WindowsTimeZone { get; set; }
+        public string Owner { get; set; }
+        public double Latitude { get; set; }
+        public double Longitude{ get; set; }
     }
 }
