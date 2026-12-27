@@ -14,7 +14,7 @@ function Get-SecretValue ($SecretName) {
 Write-Host "Fetching test configuration from Key Vault '$vaultName'..." -ForegroundColor Gray
 $spaClientId   = Get-SecretValue "SpaClientId"
 $apiClientId   = Get-SecretValue "FlightsApiClientId"
-$functionUrl   = "https://flightsapifn.azurewebsites.net/api/Flights?name=Bob"
+$functionUrl   = "https://flightsapifn.azurewebsites.net/api/Locations"
 $scope         = "api://$apiClientId/Flights.ReadWrite"
 
 # Construct full Entra ID v2.0 Consumer (MSA) endpoints
@@ -56,9 +56,31 @@ while (-not $tokenResponse) {
 }
 
 Write-Host "Authentication successful! Calling Azure Function..." -ForegroundColor Green
+$headers = @{
+    Authorization  = "Bearer $($tokenResponse.access_token)"
+    "Content-Type" = "application/json"
+}
+
+# Raw JSON string
+$json = @'
+[
+  {
+    "LocationId": "166244",
+    "IanaTimeZone": "America/Los_Angeles",
+    "WindowsTimeZone": "Pacific Standard Time",
+    "Owner": "",
+    "Latitude": 47.62969,
+    "Longitude": -122.09414
+  }
+]
+'@
 
 # 3. Test Endpoint (Should return 200 OK)
-$headers = @{ Authorization = "Bearer $($tokenResponse.access_token)" }
-$getResponse = Invoke-RestMethod -Method Get -Uri $functionUrl -Headers $headers
-Write-Host "GET /api/Flights succeeded:" -ForegroundColor Cyan
-$getResponse | ConvertTo-Json
+try {
+    $postResponse = Invoke-RestMethod -Method Post -Uri $functionUrl -Headers $headers -Body $json
+    Write-Host "POST /api/Locations succeeded:" -ForegroundColor Cyan
+    $postResponse | ConvertTo-Json
+}
+catch {
+    Write-Host "POST /api/Locations failed: $($_.Exception.Response.StatusCode) - $($_.ErrorDetails.Message)" -ForegroundColor Red
+}
