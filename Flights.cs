@@ -34,16 +34,11 @@ namespace flightsapi
 
         [Function("Flights")]
         public async Task<HttpResponseData> Run(
-            [HttpTrigger(AuthorizationLevel.Anonymous, "get", "post")] HttpRequestData req)
+            [HttpTrigger(AuthorizationLevel.Function, "post")] HttpRequestData req)
         {
             _logger.LogInformation("C# HTTP trigger function processed a {Method} request.", req.Method);
 
-            if (string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase))
-            {
-                return await HandlePostAsync(req);
-            }
-
-            return await HandleGetAsync(req);
+            return await HandlePostAsync(req);
         }
 
         [Function("HttpFlightsTrigger")]
