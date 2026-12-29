@@ -25,11 +25,13 @@ namespace flightsapi
         private readonly ILogger<Flights> _logger;
 
         private readonly FlightsTableService _flightsTableService;
+        private readonly AircraftLookupService _aircraftLookupService;
 
-        public Flights(ILogger<Flights> logger, FlightsTableService tableService)
+        public Flights(ILogger<Flights> logger, FlightsTableService tableService, AircraftLookupService aircraftLookupService)
         {
             _logger = logger;
             _flightsTableService = tableService;
+            _aircraftLookupService = aircraftLookupService;
         }
 
         [Function("Flights")]
@@ -58,6 +60,7 @@ namespace flightsapi
             }
 
             IList<FlightPayload> flights = await _flightsTableService.GetFlightsAsync(locationId: id, locationHour: hour, daysAgo: (int)daysAgo);
+            await _aircraftLookupService.EnrichFlightsAsync(flights, req.FunctionContext.CancellationToken);
 
             var response = req.CreateResponse(HttpStatusCode.OK);
             response.Headers.Add("Content-Type", "application/json");
