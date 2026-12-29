@@ -26,6 +26,7 @@ namespace flightsapi
 
         private readonly TableClient _locationsTableClient;
         private readonly TableClient _flightsTableClient;
+        private readonly TableClient _aircraftTableClient;
 
         private static readonly SemaphoreSlim TableInitLock = new(1, 1);
         private static bool _tablesInitialized;
@@ -34,6 +35,7 @@ namespace flightsapi
         {
             _locationsTableClient = new TableClient(connectionString, "Locations");
             _flightsTableClient = new TableClient(connectionString, "Flights");
+            _aircraftTableClient = new TableClient(connectionString, "Aircraft");
             EnsureTablesExistsAsync().GetAwaiter().GetResult();
         }
 
@@ -63,6 +65,7 @@ namespace flightsapi
                     LocationId = location.Value.RowKey, 
                     IanaTimeZone = location.Value.IanaTimeZone, 
                     WindowsTimeZone = location.Value.WindowsTimeZone,
+                    Owner = location.Value.Owner,
                     Latitude = location.Value.Latitude,
                     Longitude = location.Value.Longitude
                 };
@@ -186,6 +189,91 @@ namespace flightsapi
             return flights;
         }
 
+        public async Task<AircraftInfo> GetAircraftAsync(string modeSCode, CancellationToken cancellationToken = default)
+        {
+            string normalized = NormalizeModeSCode(modeSCode);
+            if (normalized == null)
+            {
+                return null;
+            }
+
+            string partitionKey = GetAircraftPartitionKey(normalized);
+            var result = await _aircraftTableClient.GetEntityIfExistsAsync<AircraftEntity>(
+                partitionKey,
+                normalized,
+                cancellationToken: cancellationToken);
+
+            if (!result.HasValue)
+            {
+                return null;
+            }
+
+            AircraftEntity entity = result.Value;
+            return new AircraftInfo
+            {
+                ModeSCode = entity.RowKey,
+                Registration = entity.Registration,
+                IcaoType = entity.IcaoType,
+                Type = entity.Type,
+                Manufacturer = entity.Manufacturer,
+                RegisteredOwner = entity.RegisteredOwner,
+                RegisteredOwnerCountryIsoCode = entity.RegisteredOwnerCountryIsoCode,
+                Found = entity.Found,
+                LastCheckedUtc = entity.LastCheckedUtc
+            };
+        }
+
+        public async Task UpsertAircraftAsync(AircraftInfo aircraft, CancellationToken cancellationToken = default)
+        {
+            if (aircraft == null)
+            {
+                throw new ArgumentNullException(nameof(aircraft));
+            }
+
+            string normalized = NormalizeModeSCode(aircraft.ModeSCode);
+            if (normalized == null)
+            {
+                throw new InvalidDataException("Aircraft ModeSCode must be a valid Mode S code.");
+            }
+
+            var entity = new AircraftEntity
+            {
+                PartitionKey = GetAircraftPartitionKey(normalized),
+                RowKey = normalized,
+                Registration = aircraft.Registration,
+                IcaoType = aircraft.IcaoType,
+                Type = aircraft.Type,
+                Manufacturer = aircraft.Manufacturer,
+                RegisteredOwner = aircraft.RegisteredOwner,
+                RegisteredOwnerCountryIsoCode = aircraft.RegisteredOwnerCountryIsoCode,
+                Found = aircraft.Found,
+                LastCheckedUtc = aircraft.LastCheckedUtc == default ? DateTimeOffset.UtcNow : aircraft.LastCheckedUtc
+            };
+
+            await _aircraftTableClient.UpsertEntityAsync(entity, TableUpdateMode.Replace, cancellationToken);
+        }
+
+        private static string NormalizeModeSCode(string modeSCode)
+        {
+            if (string.IsNullOrWhiteSpace(modeSCode))
+            {
+                return null;
+            }
+
+            string normalized = modeSCode.Trim().ToUpperInvariant();
+            if (HasInvalidTableKeyChars(normalized))
+            {
+                return null;
+            }
+
+            return normalized;
+        }
+
+        private static string GetAircraftPartitionKey(string normalizedModeSCode)
+        {
+            return normalizedModeSCode.Length >= 2 ? normalizedModeSCode[..2] : normalizedModeSCode;
+        }
+
         private async Task EnsureTablesExistsAsync()
         {
             if (_tablesInitialized)
@@ -200,6 +288,7 @@ namespace flightsapi
                 {
                     await _locationsTableClient.CreateIfNotExistsAsync();
                     await _flightsTableClient.CreateIfNotExistsAsync();
+                    await _aircraftTableClient.CreateIfNotExistsAsync();
                     _tablesInitialized = true;
                 }
             }
@@ -257,5 +346,22 @@ namespace flightsapi
         public string Positions { get; set; }
         public DateTimeOffset FirstSeenTimestamp { get; set; }
         public DateTimeOffset UploadedTime { get; set; }
+    }
+
+    public class AircraftEntity : ITableEntity
+    {
+        public string PartitionKey { get; set; }
+        public string RowKey { get; set; }
+        public DateTimeOffset? Timestamp { get; set; }
+        public ETag ETag { get; set; }
+
+        public string Registration { get; set; }
+        public string IcaoType { get; set; }
+        public string Type { get; set; }
+        public string Manufacturer { get; set; }
+        public string RegisteredOwner { get; set; }
+        public string RegisteredOwnerCountryIsoCode { get; set; }
+        public bool Found { get; set; }
+        public DateTimeOffset LastCheckedUtc { get; set; }
     }
 }
