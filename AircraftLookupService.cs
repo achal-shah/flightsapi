@@ -1,7 +1,4 @@
 using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -15,7 +12,6 @@ namespace flightsapi
     {
         private static readonly TimeSpan HitCacheTtl = TimeSpan.FromDays(60);
         private static readonly TimeSpan MissCacheTtl = TimeSpan.FromDays(7);
-        private const int MaxConcurrentLookups = 6;
 
         private readonly HttpClient _httpClient;
         private readonly FlightsTableService _tableService;
@@ -31,54 +27,19 @@ namespace flightsapi
             _logger = logger;
         }
 
-        public async Task EnrichFlightsAsync(IList<FlightPayload> flights, CancellationToken cancellationToken = default)
+        public async Task EnrichFlightAsync(FlightPayload flight, CancellationToken cancellationToken = default)
         {
-            if (flights == null || flights.Count == 0)
+            string code = NormalizeCode(flight?.ModeSCode);
+            if (code == null)
             {
                 return;
             }
 
-            var distinctCodes = flights
-                .Select(f => NormalizeCode(f?.ModeSCode))
-                .Where(code => code != null)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-
-            if (distinctCodes.Count == 0)
+            AircraftInfo aircraft = await GetAircraftAsync(code, cancellationToken);
+            if (aircraft != null && aircraft.Found)
             {
-                return;
-            }
-
-            var results = new ConcurrentDictionary<string, AircraftInfo>(StringComparer.Ordinal);
-            using var semaphore = new SemaphoreSlim(MaxConcurrentLookups);
-
-            var tasks = distinctCodes.Select(async code =>
-            {
-                await semaphore.WaitAsync(cancellationToken);
-                try
-                {
-                    var aircraft = await GetAircraftAsync(code, cancellationToken);
-                    if (aircraft != null)
-                    {
-                        results[code] = aircraft;
-                    }
-                }
-                finally
-                {
-                    semaphore.Release();
-                }
-            });
-
-            await Task.WhenAll(tasks);
-
-            foreach (var flight in flights)
-            {
-                string code = NormalizeCode(flight?.ModeSCode);
-                if (code != null && results.TryGetValue(code, out var aircraft) && aircraft.Found)
-                {
-                    flight.Registration = aircraft.Registration;
-                    flight.IcaoType = aircraft.IcaoType;
-                }
+                flight.Registration = aircraft.Registration;
+                flight.IcaoType = aircraft.IcaoType;
             }
         }
 
