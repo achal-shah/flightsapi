@@ -12,10 +12,11 @@ var host = new HostBuilder()
             ?? throw new InvalidOperationException("AzureWebJobsStorage configuration value is missing.");
 
         services.AddSingleton(_ => new FlightsTableService(storageConnectionString));
+        services.AddSingleton(_ => new FlightIngestQueueService(storageConnectionString));
         services.AddHttpClient<AircraftLookupService>(client =>
         {
             client.BaseAddress = new Uri("https://api.adsbdb.com/");
-            client.Timeout = TimeSpan.FromSeconds(3);
+            client.Timeout = TimeSpan.FromSeconds(8);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("flightsapi/1.0");
         });
     })

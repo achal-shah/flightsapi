@@ -25,12 +25,18 @@ namespace flightsapi
         private readonly ILogger<Flights> _logger;
 
         private readonly FlightsTableService _flightsTableService;
+        private readonly FlightIngestQueueService _flightIngestQueueService;
         private readonly AircraftLookupService _aircraftLookupService;
 
-        public Flights(ILogger<Flights> logger, FlightsTableService tableService, AircraftLookupService aircraftLookupService)
+        public Flights(
+            ILogger<Flights> logger,
+            FlightsTableService tableService,
+            FlightIngestQueueService queueService,
+            AircraftLookupService aircraftLookupService)
         {
             _logger = logger;
             _flightsTableService = tableService;
+            _flightIngestQueueService = queueService;
             _aircraftLookupService = aircraftLookupService;
         }
 
@@ -60,13 +66,63 @@ namespace flightsapi
             }
 
             IList<FlightPayload> flights = await _flightsTableService.GetFlightsAsync(locationId: id, locationHour: hour, daysAgo: (int)daysAgo);
-            await _aircraftLookupService.EnrichFlightsAsync(flights, req.FunctionContext.CancellationToken);
 
             var response = req.CreateResponse(HttpStatusCode.OK);
             response.Headers.Add("Content-Type", "application/json");
             response.WriteString(JsonSerializer.Serialize(flights));
 
             return response;
+        }
+
+        [Function("ProcessFlightIngest")]
+        public async Task ProcessFlightIngestAsync(
+            [QueueTrigger(FlightIngestQueueService.QueueName, Connection = "AzureWebJobsStorage")] string message,
+            CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(message))
+            {
+                _logger.LogWarning("Received empty flight ingest queue message; skipping.");
+                return;
+            }
+
+            FlightPayload flight;
+            try
+            {
+                flight = JsonSerializer.Deserialize<FlightPayload>(message, JsonOptions);
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "Failed to deserialize flight ingest queue message; skipping malformed payload.");
+                return;
+            }
+
+            if (flight == null)
+            {
+                _logger.LogWarning("Deserialized null flight from ingest queue message; skipping.");
+                return;
+            }
+
+            await _aircraftLookupService.EnrichFlightAsync(flight, cancellationToken);
+
+            try
+            {
+                var (partitionKey, rowKey) = await _flightsTableService.UpsertFlightAsync(flight, cancellationToken);
+                _logger.LogInformation(
+                    "Saved enriched flight {PartitionKey}/{RowKey} (ModeS={ModeSCode}, IcaoType={IcaoType}, Registration={Registration}).",
+                    partitionKey,
+                    rowKey,
+                    flight.ModeSCode,
+                    flight.IcaoType,
+                    flight.Registration);
+            }
+            catch (InvalidDataException ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Invalid flight payload in ingest queue (ModeS={ModeSCode}, FlightNumber={FlightNumber}); skipping.",
+                    flight.ModeSCode,
+                    flight.FlightNumber);
+            }
         }
 
         private async Task<HttpResponseData> HandleGetAsync(HttpRequestData req)
@@ -113,14 +169,24 @@ namespace flightsapi
 
             try
             {
-                var (count, saved) = await _flightsTableService.InsertFlightsAsync(flights);
-
-                return await CreateJsonResponseAsync(req, HttpStatusCode.Created, new { count, saved });
+                DateTimeOffset receivedUtc = DateTimeOffset.UtcNow;
+                for (int i = 0; i < flights.Count; i++)
+                {
+                    FlightsTableService.ValidateFlight(flights[i], i);
+                    if (flights[i].UploadedTime == default)
+                    {
+                        flights[i].UploadedTime = receivedUtc;
+                    }
+                }
             }
             catch (InvalidDataException ide)
             {
                 return await CreateErrorResponseAsync(req, HttpStatusCode.BadRequest, ide.Message);
             }
+
+            await _flightIngestQueueService.EnqueueFlightsAsync(flights, req.FunctionContext.CancellationToken);
+
+            return await CreateJsonResponseAsync(req, HttpStatusCode.Accepted, new { queued = flights.Count });
         }
 
         private static Task<HttpResponseData> CreateErrorResponseAsync(HttpRequestData req, HttpStatusCode statusCode, string message)

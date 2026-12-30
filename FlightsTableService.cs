@@ -73,72 +73,77 @@ namespace flightsapi
             else return null;
         }
 
-        public async Task<(int count, List<object> flights)> InsertFlightsAsync(IList<FlightPayload> flights)
+        public static void ValidateFlight(FlightPayload flight, int? index = null)
         {
-            var entities = new List<FlightEntity>(flights.Count);
-            for (int i = 0; i < flights.Count; i++)
+            BuildFlightEntity(flight, index);
+        }
+
+        public async Task<(string partitionKey, string rowKey)> UpsertFlightAsync(
+            FlightPayload flight,
+            CancellationToken cancellationToken = default)
+        {
+            FlightEntity entity = BuildFlightEntity(flight);
+            await _flightsTableClient.UpsertEntityAsync(entity, TableUpdateMode.Replace, cancellationToken);
+            return (entity.PartitionKey, entity.RowKey);
+        }
+
+        private static FlightEntity BuildFlightEntity(FlightPayload flight, int? index = null)
+        {
+            string flightLabel = index.HasValue ? $"Flight at index {index.Value}" : "Flight";
+
+            if (flight == null)
             {
-                var flight = flights[i];
-                if (flight == null)
-                {
-                    throw new InvalidDataException($"Flight at index {i} is null.");
-                }
-
-                string location = flight.Location?.Trim();
-                string flightNumber = flight.FlightNumber?.Trim();
-
-                if (string.IsNullOrEmpty(location))
-                {
-                    throw new InvalidDataException($"Flight at index {i} is missing Location.");
-                }
-
-                if (string.IsNullOrEmpty(flightNumber))
-                {
-                    throw new InvalidDataException($"Flight at index {i} is missing FlightNumber.");
-                }
-
-                if (HasInvalidTableKeyChars(location) || HasInvalidTableKeyChars(flightNumber))
-                {
-                    throw new InvalidDataException($"Flight at index {i} contains invalid Table Storage key characters in Location or FlightNumber.");
-                }
-
-                if (flight.FirstSeenTimestamp == default)
-                {
-                    throw new InvalidDataException($"Flight at index {i} is missing FirstSeenTimestamp.");
-                }
-
-                string positionsJson = JsonSerializer.Serialize(flight.Positions ?? []);
-                if (Encoding.Unicode.GetByteCount(positionsJson) > MaxTableStringPropertyBytes)
-                {
-                    throw new InvalidDataException($"Flight '{flightNumber}' Positions JSON exceeds the 64 KB Azure Table Storage property limit.");
-                }
-
-                // Timestamps are Utc
-                string partitionKey = $"{location}-{flight.FirstSeenTimestamp:yyyy-MM-dd-HH}";
-                string rowKey = flightNumber;
-                var uploadedTime = flight.UploadedTime == default ? DateTimeOffset.UtcNow : flight.UploadedTime;
-
-                entities.Add(new FlightEntity
-                {
-                    PartitionKey = partitionKey,
-                    RowKey = rowKey,
-                    ModeSCode = flight.ModeSCode?.Trim() ?? string.Empty,
-                    Location = location,
-                    FlightNumber = flightNumber,
-                    Positions = positionsJson,
-                    FirstSeenTimestamp = flight.FirstSeenTimestamp.ToUniversalTime(),
-                    UploadedTime = uploadedTime.ToUniversalTime()
-                });
+                throw new InvalidDataException($"{flightLabel} is null.");
             }
 
-            var saved = new List<object>(entities.Count);
-            foreach (var entity in entities)
+            string location = flight.Location?.Trim();
+            string flightNumber = flight.FlightNumber?.Trim();
+
+            if (string.IsNullOrEmpty(location))
             {
-                await _flightsTableClient.UpsertEntityAsync(entity, TableUpdateMode.Replace);
-                saved.Add(new { partitionKey = entity.PartitionKey, rowKey = entity.RowKey });
+                throw new InvalidDataException($"{flightLabel} is missing Location.");
             }
 
-            return (entities.Count, saved);
+            if (string.IsNullOrEmpty(flightNumber))
+            {
+                throw new InvalidDataException($"{flightLabel} is missing FlightNumber.");
+            }
+
+            if (HasInvalidTableKeyChars(location) || HasInvalidTableKeyChars(flightNumber))
+            {
+                throw new InvalidDataException($"{flightLabel} contains invalid Table Storage key characters in Location or FlightNumber.");
+            }
+
+            if (flight.FirstSeenTimestamp == default)
+            {
+                throw new InvalidDataException($"{flightLabel} is missing FirstSeenTimestamp.");
+            }
+
+            string positionsJson = JsonSerializer.Serialize(flight.Positions ?? []);
+            if (Encoding.Unicode.GetByteCount(positionsJson) > MaxTableStringPropertyBytes)
+            {
+                throw new InvalidDataException($"Flight '{flightNumber}' Positions JSON exceeds the 64 KB Azure Table Storage property limit.");
+            }
+
+            // Timestamps are Utc
+            DateTimeOffset firstSeenUtc = flight.FirstSeenTimestamp.ToUniversalTime();
+            string partitionKey = $"{location}-{firstSeenUtc:yyyy-MM-dd-HH}";
+            string rowKey = flightNumber;
+            DateTimeOffset uploadedTime = flight.UploadedTime == default ? DateTimeOffset.UtcNow : flight.UploadedTime;
+
+            return new FlightEntity
+            {
+                PartitionKey = partitionKey,
+                RowKey = rowKey,
+                ModeSCode = flight.ModeSCode?.Trim() ?? string.Empty,
+                Registration = string.IsNullOrWhiteSpace(flight.Registration) ? null : flight.Registration.Trim(),
+                IcaoType = string.IsNullOrWhiteSpace(flight.IcaoType) ? null : flight.IcaoType.Trim(),
+                Location = location,
+                FlightNumber = flightNumber,
+                Positions = positionsJson,
+                FirstSeenTimestamp = firstSeenUtc,
+                UploadedTime = uploadedTime.ToUniversalTime()
+            };
         }
 
         public async Task<IList<FlightPayload>> GetFlightsAsync(string locationId, int? locationHour, int daysAgo = 0)
@@ -177,6 +182,8 @@ namespace flightsapi
                     flights.Add(new FlightPayload
                     {
                         ModeSCode = flight.ModeSCode,
+                        Registration = flight.Registration,
+                        IcaoType = flight.IcaoType,
                         Location = flight.Location,
                         FlightNumber = flight.FlightNumber,
                         FirstSeenTimestamp = flight.FirstSeenTimestamp,
@@ -341,6 +348,8 @@ namespace flightsapi
         public ETag ETag { get; set; }
 
         public string ModeSCode { get; set; }
+        public string Registration { get; set; }
+        public string IcaoType { get; set; }
         public string Location { get; set; }
         public string FlightNumber { get; set; }
         public string Positions { get; set; }
